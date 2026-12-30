@@ -3,16 +3,29 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>像素日语 · JLPT在线考级学院</title>
+<title>像素日语 · 高考日语 / JLPT 备考站</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Press+Start+2P&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css?v=21">
+<link rel="stylesheet" href="css/gk.css?v=1">
 </head>
 <body>
 <div id="stars"></div>
 <header id="topbar" class="hidden">
-  <div class="logo" data-nav="#/home">▚ 像素日语 <span class="logo-sub">JLPT·N2</span></div>
-  <nav>
+  <div class="logo" data-nav="#/gk">▚ 像素日语 <span class="logo-sub">高考·JLPT</span></div>
+  <div class="mode-switch">
+    <a href="#/gk" id="ms-gk">高考日语</a>
+    <a href="#/home" id="ms-jlpt">JLPT·N2</a>
+  </div>
+  <nav id="nav-gk" class="hidden">
+    <a href="#/gk">首页</a>
+    <a href="#/gk/papers">真题套卷</a>
+    <a href="#/gk/drill">专项训练</a>
+    <a href="#/gk/writing">写作</a>
+    <a href="#/gk/wrong">错题本</a>
+    <a href="#/gk/progress">进度</a>
+  </nav>
+  <nav id="nav-jlpt" class="hidden">
     <a href="#/home">首页</a>
     <a href="#/courses">课程</a>
     <a href="#/practice">训练</a>
@@ -42,11 +55,14 @@
 <script src="js/data.js?v=16"></script>
 <script src="data/listen_extra.js?v=1"></script>
 <script src="data/listen_extra2.js?v=1"></script>
-<script src="js/store.js?v=23"></script>
+<script src="data/gk_papers.js?v=1"></script>
+<script src="data/gk_sim.js?v=1"></script>
+<script src="js/store.js?v=24"></script>
 <script src="js/reading.js?v=20"></script>
 <script src="data/reading_extra.js?v=1"></script>
 <script src="data/reading_extra2.js?v=1"></script>
 <script src="js/mock.js?v=28"></script>
-<script src="js/app.js?v=52"></script>
+<script src="js/gk.js?v=1"></script>
+<script src="js/app.js?v=53"></script>
 </body>
 </html>
