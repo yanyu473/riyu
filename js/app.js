@@ -1743,5 +1743,20 @@ function route() {
   homePage();
 }
 window.addEventListener("hashchange", route);
-document.querySelector(".logo").onclick = () => location.hash = "#/gk";
+/* 同 hash 点击修复：从模考/练习页点顶栏「首页」或结果页「返回」时 hash 可能没变，主动重渲 */
+document.addEventListener("click", function (e) {
+  if (!e.target || !e.target.closest) return;
+  const a = e.target.closest("a[href]");
+  if (a) {
+    const href = a.getAttribute("href");
+    if (href && href.charAt(0) === "#" && href === location.hash) { e.preventDefault(); route(); }
+    return;
+  }
+  const el = e.target.closest("[onclick]");
+  if (!el) return;
+  const code = el.getAttribute("onclick") || "";
+  const m = code.match(/location\.hash\s*=\s*['"](#[^'"]+)['"]/);
+  if (m && m[1] === location.hash) { e.preventDefault(); e.stopPropagation(); route(); }
+}, true);
+document.querySelector(".logo").onclick = () => { if (location.hash === "#/gk") route(); else location.hash = "#/gk"; };
 route();
