@@ -1270,7 +1270,13 @@ function authPage(mode) {
 
 function renderUserBox() {
   const box = document.getElementById("user-box");
+  const tb = document.getElementById("topbar");
+  if (tb) tb.classList.remove("hidden");
   if (!Store.user) { box.innerHTML = ""; return; }
+  if (Store.isGuest && Store.isGuest()) {
+    box.innerHTML = '<span class="badge gold">🎒 学生 · 本机存档</span>';
+    return;
+  }
   const lv = levelOf(Store.state.xp);
   const cur = xpForLevel(lv), next = xpForLevel(lv + 1);
   const pct = Math.round((Store.state.xp - cur) / (next - cur) * 100);
@@ -1677,13 +1683,37 @@ function achievementsPage() {
 
 /* ---------- 路由 ---------- */
 function route() {
-  if (!Store.restore() && !location.hash.startsWith("#/login") && !location.hash.startsWith("#/reg")) {
-    location.hash = "#/login"; return;
+  let hash = location.hash;
+  if (!hash || hash === "#" || hash === "#/") { location.hash = "#/gk"; return; }
+  // ===== 高考日语区（免登录，独立模块）=====
+  if (hash.startsWith("#/gk")) {
+    if (!Store.restore() && !Store.user) Store.guest();
+    renderUserBox();
+    const navG = document.getElementById("nav-gk"), navJ = document.getElementById("nav-jlpt");
+    if (navG && navJ) { navG.classList.remove("hidden"); navJ.classList.add("hidden"); }
+    document.querySelectorAll("#nav-gk a").forEach(a => {
+      const h0 = a.getAttribute("href");
+      a.classList.toggle("active", h0 === hash || (h0 !== "#/gk" && hash.startsWith(h0)));
+    });
+    const msG = document.getElementById("ms-gk"), msJ = document.getElementById("ms-jlpt");
+    if (msG) msG.classList.add("on");
+    if (msJ) msJ.classList.remove("on");
+    if (window.cdTimer) { clearInterval(window.cdTimer); window.cdTimer = null; }
+    if (window.Gk && window.Gk.route(hash)) return;
+    return;
   }
-  const hash = location.hash || "#/home";
+  // ===== JLPT 考级区（免登录：自动创建/恢复本机档案）=====
+  if (!Store.restore() && !location.hash.startsWith("#/login") && !location.hash.startsWith("#/reg")) {
+    if (!Store.user) Store.guest();
+  }
   const auth = hash.startsWith("#/reg") || hash.startsWith("#/login");
   if (auth && Store.user) { location.hash = "#/home"; return; }
-  document.querySelectorAll("#topbar nav a").forEach(a => a.classList.toggle("active", a.getAttribute("href") === hash));
+  const navG = document.getElementById("nav-gk"), navJ = document.getElementById("nav-jlpt");
+  if (navG && navJ) { navG.classList.add("hidden"); navJ.classList.remove("hidden"); }
+  const msG = document.getElementById("ms-gk"), msJ = document.getElementById("ms-jlpt");
+  if (msG) msG.classList.remove("on");
+  if (msJ) msJ.classList.add("on");
+  document.querySelectorAll("#nav-jlpt a").forEach(a => a.classList.toggle("active", a.getAttribute("href") === hash));
   if (auth) return authPage(hash.startsWith("#/reg") ? "reg" : "login");
   if (!Store.user) { location.hash = "#/login"; return; }
   renderUserBox();
@@ -1713,5 +1743,5 @@ function route() {
   homePage();
 }
 window.addEventListener("hashchange", route);
-document.querySelector(".logo").onclick = () => location.hash = "#/home";
+document.querySelector(".logo").onclick = () => location.hash = "#/gk";
 route();
