@@ -86,6 +86,17 @@ const Store = (() => {
 
   function logout() { localStorage.removeItem(PKEY); cur = null; user = null; }
 
+  /* 免登录：首次打开自动创建一个本机学生档案（进度保存在本浏览器） */
+  function guest() {
+    if (user && cur) return true;
+    const name = "学生";
+    const users = read(UKEY, {});
+    if (!users[name]) { users[name] = { h: "guest", c: Date.now(), g: 1 }; write(UKEY, users); }
+    user = name; write(PKEY, user); cur = loadState(); touchDay(); save();
+    return true;
+  }
+  function isGuest() { return !!(user && (read(UKEY, {})[user] || {}).g); }
+
   function touchDay() {
     const t = today();
     if (cur.lastDay === t) return;
@@ -334,7 +345,7 @@ const Store = (() => {
     return { steps, why, scores: sc };
   }
 
-  return { register, login, restore, logout,
+  return { register, login, restore, logout, guest, isGuest,
     get state() { return cur; }, get user() { return user; },
     addXp, log, checkAch, save, scores, recommend,
     markTask, taskDone, daysLeft, setExamDate,
