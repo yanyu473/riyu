@@ -8,7 +8,7 @@
   const paperById = id => papers().find(p => p.id === id);
 
   function defState() {
-    return { results: {}, history: [], wrongs: [], writing: {}, writingCount: 0, drills: {}, examDate: "2027-06-07" };
+    return { results: {}, history: [], wrongs: [], writing: {}, writingCount: 0, drills: {}, secStats: {}, activeExam: null, examDate: "2027-06-07" };
   }
   let st = (() => { try { const o = JSON.parse(localStorage.getItem(KEY) || "{}"); return Object.assign(defState(), o); } catch (e) { return defState(); } })();
   function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
@@ -129,10 +129,11 @@
     try { if (typeof stopSpeak === "function") stopSpeak(); } catch (e) {}
     run = {
       items: opts.items, mode: opts.mode || "practice", pid: opts.pid || "", title: opts.title || "",
-      drill: opts.drill || "", i: opts.i || 0, answers: {}, startAt: Date.now(),
-      endsAt: opts.minutes ? Date.now() + opts.minutes * 60000 : 0, finished: false, min: !!opts.min
+      drill: opts.drill || "", i: opts.i || 0, answers: Object.assign({}, opts.answers || {}), startAt: opts.startedAt || Date.now(),
+      endsAt: opts.endsAt || (opts.minutes ? Date.now() + opts.minutes * 60000 : 0), finished: false, min: !!opts.min
     };
     run.items.forEach((it, idx) => { if (opts.label) it.label = idx + 1; else it.label = it.no; });
+    if (run.mode === "exam") syncActive();
     if (run.mode === "exam") {
       runTimer = setInterval(() => {
         if (!run || run.finished) return;
@@ -216,8 +217,9 @@
     if (run.mode === "practice") {
       const ok = checkAns(it, idx);
       try { beep(ok ? "ok" : "bad"); } catch (e) {}
-      if (!ok) addWrong(it);
+      if (!ok) addWrong(it); else removeWrong(it.qid);
     }
+    syncActive();
     renderRun();
   }
   function gkFillSubmit() {
@@ -231,18 +233,29 @@
     if (run.mode === "practice") {
       const ok = checkAns(it, v);
       try { beep(ok ? "ok" : "bad"); } catch (e) {}
-      if (!ok) addWrong(it);
+      if (!ok) addWrong(it); else removeWrong(it.qid);
     }
+    syncActive();
     renderRun();
   }
-  function gkJump(i) { if (!run) return; if (i >= 0 && i < run.items.length) { run.i = i; renderRun(); } }
-  function gkPrev() { if (run && run.i > 0) { run.i--; renderRun(); } }
-  function gkNext() { if (run && run.i < run.items.length - 1) { run.i++; renderRun(); } }
+  function gkJump(i) { if (!run) return; if (i >= 0 && i < run.items.length) { run.i = i; syncActive(); renderRun(); } }
+  function gkPrev() { if (run && run.i > 0) { run.i--; syncActive(); renderRun(); } }
+  function gkNext() { if (run && run.i < run.items.length - 1) { run.i++; syncActive(); renderRun(); } }
   function addWrong(it) {
     let w = st.wrongs.find(x => x.qid === it.qid);
     if (!w) { st.wrongs.unshift({ qid: it.qid, pid: it.pid, sec: it.sec, no: it.no, stem: it.stem, opts: it.opts, ans: it.ans, kind: it.kind, date: today() }); }
     else w.date = today();
     st.wrongs = st.wrongs.slice(0, 300);
+    save();
+  }
+  function removeWrong(qid) {
+    const i = st.wrongs.findIndex(x => x.qid === qid);
+    if (i >= 0) { st.wrongs.splice(i, 1); save(); return true; }
+    return false;
+  }
+  function syncActive() {
+    if (!run || run.mode !== "exam" || !run.pid) return;
+    st.activeExam = { pid: run.pid, title: run.title, qids: run.items.map(x => x.qid), answers: run.answers, i: run.i, endsAt: run.endsAt, startedAt: run.startAt };
     save();
   }
 
@@ -260,6 +273,7 @@
     const secMap = {};
     let total = 0, objFull = 0, correct = 0, totalQ = 0;
     const wrongList = [];
+    const ssAll = st.secStats = st.secStats || {};
     r.items.forEach(it => {
       const val = r.answers[it.qid];
       const ok = val != null && checkAns(it, val);
@@ -267,10 +281,12 @@
       if (!secMap[sk]) secMap[sk] = { key: sk, name: it.secName, correct: 0, total: 0, score: 0, full: 0 };
       secMap[sk].total++; secMap[sk].full += it.each || 0;
       objFull += it.each || 0; totalQ++;
-      if (ok) { secMap[sk].correct++; secMap[sk].score += it.each || 0; correct++; total += it.each || 0; }
+      const s1 = ssAll[sk] || (ssAll[sk] = { n: 0, ok: 0 });
+      s1.n++; if (ok) s1.ok++;
+      if (ok) { secMap[sk].correct++; secMap[sk].score += it.each || 0; correct++; total += it.each || 0; removeWrong(it.qid); }
       else {
-        wrongList.push({ it: it, val: val, ok: false });
-        if (val != null && r.mode === "exam") addWrong(it);
+        if (val != null || r.mode === "exam") wrongList.push({ it: it, val: val, ok: false });
+        if (val != null) addWrong(it);
       }
     });
     total = Math.round(total * 10) / 10; objFull = Math.round(objFull * 10) / 10;
@@ -286,6 +302,7 @@
       st.results[r.pid] = rec;
       st.history.unshift({ d: today(), pid: r.pid, title: p ? p.title : r.title, score: total, full: objFull });
       st.history = st.history.slice(0, 40);
+      st.activeExam = null;
       save();
       // result page
       let html = '<div class="sec-title">📊 模考成绩 · ' + esc(p ? p.title : r.title) + '</div>';
@@ -294,7 +311,7 @@
       html += '<p class="gk-result-sub">客观题得分（全卷 150 分中，写作 ' + (p ? flatPaper(p).writingFull : 0) + ' 分需单独练习/自评） · 正确率 ' + Math.round(correct / Math.max(1, totalQ) * 100) + '%</p>';
       html += '<div class="gk-secgrid">' + secArr.map(s => '<div class="gk-secbox"><b>' + esc(s.name) + '</b><span>' + s.score + ' / ' + s.full + ' 分</span><small>答对 ' + s.correct + ' / ' + s.total + '</small></div>').join("") + '</div>';
       html += '<div class="gk-navrow"><button class="pixel-btn primary" onclick="location.hash=\'#/gk/papers\'">返回套卷列表</button>';
-      html += '<button class="pixel-btn ghost" onclick="gkStartPaper(\'' + r.pid + '\')">再考一次</button>';
+      html += '<button class="pixel-btn ghost" onclick="gkStartExam(\'' + r.pid + '\')">再考一次</button>';
       html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/writing/' + r.pid + '\'">去写作文</button></div>';
       html += '</div>';
       html += renderReview(wrongList, r);
@@ -359,6 +376,8 @@
     const att = Object.values(st.results).reduce((a, r) => a + (r.attempts || 0), 0);
     const dl = daysTo(st.examDate || "2027-06-07");
     const rec = reals.find(p => !st.results[p.id]) || reals[0] || all[0];
+    const ss0 = st.secStats || {};
+    const SNAME = { listen: "听力", reading: "阅读", lang: "语言运用" };
     let html = '';
     html += '<div class="gk-hero pixel-panel">';
     html += '<div class="gk-hero-badge">GAOKAO JAPANESE · 高考日语</div>';
@@ -370,6 +389,22 @@
     html += '<div class="gk-hstat"><b>' + ((window.GK_SIM_PAPERS || []).length) + '</b><span>套原创模拟</span></div>';
     html += '<div class="gk-hstat"><b>' + totalQ + '</b><span>道可刷题目</span></div>';
     html += '</div></div>';
+
+    if (st.activeExam && st.activeExam.qids && st.activeExam.qids.length) {
+      const ae = st.activeExam;
+      const an = Object.keys(ae.answers || {}).length;
+      html += '<div class="pixel-panel gk-resume"><div><b>⏸ 上次模考未交卷</b><span>' + esc(ae.title || "") + ' · 已答 ' + an + ' / ' + ae.qids.length + ' 题</span></div><div class="gk-navrow" style="margin-top:0"><button class="pixel-btn primary small" onclick="gkResumeExam()">继续作答</button><button class="pixel-btn ghost small" onclick="gkDiscardExam()">放弃</button></div></div>';
+    }
+    const ks = Object.keys(ss0).filter(k => SNAME[k] && ss0[k].n >= 3);
+    if (ks.length) {
+      const worst = ks.slice().sort((a, b) => (ss0[a].ok / ss0[a].n) - (ss0[b].ok / ss0[b].n))[0];
+      const acc = Math.round(ss0[worst].ok / ss0[worst].n * 100);
+      html += '<div class="pixel-panel gk-advice"><div class="gk-advice-t">🔍 智能诊断</div><p>当前最薄弱板块：<b>' + SNAME[worst] + '</b>（累计正确率 ' + acc + '%）。建议先做一组「' + SNAME[worst] + '专项训练」，再回到整卷模考。' + ((st.wrongs || []).length ? ' 错题本还有 ' + st.wrongs.length + ' 道题待复习。' : '') + '</p><div class="gk-navrow"><button class="pixel-btn small primary" onclick="gkStartDrill(\'' + worst + '\')">去练' + SNAME[worst] + '</button>';
+      if ((st.wrongs || []).length) html += '<button class="pixel-btn small ghost" onclick="location.hash=\'#/gk/wrong\'">看错题本</button>';
+      html += '</div></div>';
+    } else {
+      html += '<div class="pixel-panel gk-advice"><div class="gk-advice-t">🔍 智能诊断</div><p>还没有足够的做题数据。建议先做一套真题（如 2026 年卷）或任意一个专项训练，系统会根据你的正确率给出薄弱项诊断与练习建议。</p></div>';
+    }
 
     html += '<div class="gk-grid gk-grid-2">';
     html += '<div class="pixel-panel gk-feature" onclick="location.hash=\'#/gk/papers\'"><div class="gk-ft-ico">📚</div><h3>历年真题套卷</h3><p>2015–2026 年高考日语全国卷（含 2026 回忆整理版 + 2024/2025 新题型），整卷模考或分节刷题</p><span class="gk-ft-go">进入套卷 →</span></div>';
@@ -465,7 +500,20 @@
     const p = paperById(pid); if (!p) return;
     const f = flatPaper(p);
     if (!f.items.length) { toastOk("这套卷暂无可用题目"); return; }
+    if (st.activeExam && !confirm("有未交卷的模考（" + (st.activeExam.title || "") + "），重新开始将放弃它。继续？")) return;
     startRun({ items: f.items, mode: "exam", pid: pid, title: p.title + " · 全真模考", minutes: 120 });
+  }
+  function gkResumeExam() {
+    const ae = st.activeExam;
+    if (!ae || !ae.qids || !ae.qids.length) { toastOk("没有可继续的模考"); return; }
+    const idx = indexAll();
+    const items = ae.qids.map(q => idx[q]).filter(Boolean);
+    if (!items.length) { st.activeExam = null; save(); gkHome(); return; }
+    startRun({ items: items, mode: "exam", pid: ae.pid, title: ae.title, startedAt: ae.startedAt, endsAt: ae.endsAt, answers: ae.answers || {}, i: ae.i || 0 });
+  }
+  function gkDiscardExam() {
+    if (!confirm("放弃后本次模考进度将丢失，确定吗？")) return;
+    st.activeExam = null; save(); gkHome();
   }
   function gkStartSection(pid, secKey) {
     const p = paperById(pid); if (!p) return;
@@ -494,8 +542,11 @@
     papers().forEach(p => flatPaper(p).items.forEach(it => allItems.push(it)));
     let items = [], title = "";
     if (cat === "listen") {
-      items = shuffleArr(allItems.filter(x => x.sec === "listen")).slice(0, 10);
-      title = "听力专项 · 随机10题";
+      const pool = allItems.filter(x => x.sec === "listen");
+      const audible = shuffleArr(pool.filter(x => x.t || x.audio));
+      const rest = shuffleArr(pool.filter(x => !(x.t || x.audio)));
+      items = audible.concat(rest).slice(0, 10);
+      title = "听力专项 · 随机10题（优先有原声/原文）";
     } else if (cat === "lang") {
       items = shuffleArr(allItems.filter(x => x.sec === "lang" && x.kind === "choice")).slice(0, 10);
       title = "语言运用专项 · 随机10题";
@@ -611,6 +662,17 @@
     html += '<div class="pixel-panel gk-statbox"><b>' + hist.length + '</b><span>累计模考次数</span></div>';
     html += '<div class="pixel-panel gk-statbox"><b>' + (st.wrongs || []).length + '</b><span>错题待复习</span></div>';
     html += '</div>';
+    const ssP = st.secStats || {};
+    const SN2 = { listen: "听力", reading: "阅读", lang: "语言运用" };
+    const sk2 = Object.keys(ssP).filter(k => SN2[k] && ssP[k].n > 0);
+    if (sk2.length) {
+      html += '<div class="pixel-panel"><div class="sec-title" style="margin-top:0">各板块累计正确率</div>';
+      sk2.forEach(k => {
+        const v = ssP[k]; const pct = Math.round(v.ok / Math.max(1, v.n) * 100);
+        html += '<div class="gk-prog-row"><div class="gk-prog-name">' + SN2[k] + '</div><div class="gk-prog-bar"><i style="width:' + pct + '%"></i></div><div class="gk-prog-val">' + pct + '%（' + v.ok + '/' + v.n + '）</div></div>';
+      });
+      html += '</div>';
+    }
     // per paper best
     html += '<div class="pixel-panel mt"><div class="sec-title" style="margin-top:0">套卷完成情况</div><div class="gk-prog-list">';
     all.slice().sort((a, b) => b.year - a.year).forEach(p => {
@@ -669,6 +731,7 @@
   window.gkJump = gkJump; window.gkPrev = gkPrev; window.gkNext = gkNext;
   window.gkPick = gkPick; window.gkFillSubmit = gkFillSubmit; window.gkPlay = gkPlay;
   window.gkSubmit = gkSubmit; window.gkStartExam = gkStartExam; window.gkStartSection = gkStartSection;
+  window.gkResumeExam = gkResumeExam; window.gkDiscardExam = gkDiscardExam;
   window.gkStartDrill = gkStartDrill; window.gkRedoWrongs = gkRedoWrongs; window.gkClearWrongs = gkClearWrongs;
   window.gkCountChars = gkCountChars; window.gkSaveWriting = gkSaveWriting; window.gkToggleSample = gkToggleSample; window.gkFinishWriting = gkFinishWriting;
 })();
