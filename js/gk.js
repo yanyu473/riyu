@@ -1,0 +1,674 @@
+/* ===== 高考日语 · 独立模块（套卷 / 专项 / 写作 / 错题 / 进度） ===== */
+(function () {
+  const KEY = "gk_state_v1";
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const pad = n => String(n).padStart(2, "0");
+  const today = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+  const papers = () => [].concat(window.GK_SIM_PAPERS || [], window.GK_PAPERS || []);
+  const paperById = id => papers().find(p => p.id === id);
+
+  function defState() {
+    return { results: {}, history: [], wrongs: [], writing: {}, writingCount: 0, drills: {}, examDate: "2027-06-07" };
+  }
+  let st = (() => { try { const o = JSON.parse(localStorage.getItem(KEY) || "{}"); return Object.assign(defState(), o); } catch (e) { return defState(); } })();
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+  function toastOk(m) { try { toast(m); } catch (e) {} }
+
+  /* ---------- 试卷展平 ---------- */
+  const _flatCache = {};
+  function flatPaper(p) {
+    if (_flatCache[p.id]) return _flatCache[p.id];
+    const items = [], sections = [];
+    for (const sec of p.sections) {
+      if (sec.key === "writing") continue;
+      if (sec.key === "listen") {
+        const qs = sec.questions || [];
+        if (!qs.length) continue;
+        const each = sec.score / qs.length;
+        const list = qs.map(q => ({
+          qid: p.id + "::listen::" + q.no, pid: p.id, sec: "listen", secName: sec.name, no: q.no,
+          kind: "choice", stem: q.stem || "", opts: q.opts || [], ans: q.ans,
+          passage: "", t: q.t || "", audio: sec.audio || "", each: each, paperTitle: p.title
+        }));
+        items.push(...list);
+        sections.push({ key: sec.key, name: sec.name.replace(/^第[一二三四]部分\s*/, ""), full: sec.score, items: list });
+      } else if (sec.key === "reading") {
+        const groups = sec.passages || [];
+        const total = groups.reduce((a, g) => a + (g.questions || []).length, 0);
+        const each = total ? sec.score / total : 0;
+        const list = [];
+        groups.forEach((g, gi) => (g.questions || []).forEach(q => {
+          list.push({
+            qid: p.id + "::reading::" + q.no, pid: p.id, sec: "reading", secName: sec.name, no: q.no,
+            kind: "choice", stem: q.stem || "", opts: q.opts || [], ans: q.ans,
+            passage: g.text || "", grp: gi, t: "", audio: "", each: each, paperTitle: p.title
+          });
+        }));
+        items.push(...list);
+        sections.push({ key: sec.key, name: sec.name.replace(/^第[一二三四]部分\s*/, ""), full: sec.score, items: list });
+      } else if (sec.key === "lang") {
+        if (sec.questions) {
+          const list = (sec.questions || []).map(q => ({
+            qid: p.id + "::lang::" + q.no, pid: p.id, sec: "lang", secName: sec.name, no: q.no,
+            kind: "choice", stem: q.stem || "", opts: q.opts || [], ans: q.ans,
+            passage: "", t: "", audio: "", each: sec.score / Math.max(1, sec.questions.length), paperTitle: p.title
+          }));
+          items.push(...list);
+          sections.push({ key: sec.key, name: sec.name.replace(/^第[一二三四]部分\s*/, ""), full: sec.score, items: list });
+        } else if (sec.groups) {
+          const list = [];
+          const half = sec.score / 2;
+          sec.groups.forEach(g => {
+            const qs = g.questions || [];
+            const each = half / Math.max(1, qs.length);
+            qs.forEach(q => {
+              if (g.type === "fill") {
+                list.push({
+                  qid: p.id + "::lang::" + q.no, pid: p.id, sec: "lang", secName: sec.name, no: q.no,
+                  kind: "fill", stem: q.stem || ("（" + q.no + "）"), hint: q.hint || "",
+                  ans: (q.ans || []), ansText: q.ansText || (q.ans || [])[0] || "",
+                  note: q.note || "", opts: [], passage: g.passage || "", t: "", audio: "", each: each, paperTitle: p.title
+                });
+              } else {
+                list.push({
+                  qid: p.id + "::lang::" + q.no, pid: p.id, sec: "lang", secName: sec.name, no: q.no,
+                  kind: "choice", stem: q.stem || "", opts: q.opts || [], ans: q.ans,
+                  passage: g.passage || "", t: "", audio: "", each: each, paperTitle: p.title
+                });
+              }
+            });
+          });
+          items.push(...list);
+          sections.push({ key: sec.key, name: sec.name.replace(/^第[一二三四]部分\s*/, ""), full: sec.score, items: list });
+        }
+      }
+    }
+    const objFull = sections.reduce((a, s) => a + s.full, 0);
+    const writingSec = p.sections.find(s => s.key === "writing");
+    const res = { items: items, sections: sections, objFull: objFull, writingFull: writingSec ? writingSec.score : 0, writing: writingSec || null };
+    _flatCache[p.id] = res;
+    return res;
+  }
+  let _idx = null;
+  function indexAll() {
+    if (_idx) return _idx;
+    _idx = {};
+    papers().forEach(p => flatPaper(p).items.forEach(it => { _idx[it.qid] = it; }));
+    return _idx;
+  }
+
+  function normFill(s) { return String(s == null ? "" : s).replace(/[\s　]/g, "").replace(/[・ー－\-]/g, m => m === "・" ? "" : m).trim(); }
+  function checkAns(it, val) {
+    if (it.kind === "fill") {
+      const v = normFill(val);
+      if (!v) return false;
+      const acc = Array.isArray(it.ans) ? it.ans : [it.ans];
+      return acc.some(a => normFill(a) === v);
+    }
+    return val === it.ans;
+  }
+  function correctText(it) {
+    if (it.kind === "fill") return (Array.isArray(it.ans) ? it.ans : [it.ans]).join(" / ");
+    return "ABCD"[it.ans] + ". " + (it.opts[it.ans] || "");
+  }
+  function fmtTime(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return pad(Math.floor(s / 60)) + ":" + pad(s % 60);
+  }
+  function daysTo(dateStr) {
+    const e = new Date(dateStr + "T00:00:00");
+    const n = new Date(today() + "T00:00:00");
+    return Math.max(0, Math.round((e - n) / 864e5));
+  }
+
+  /* ---------- 运行器状态 ---------- */
+  let run = null, runTimer = null;
+  function stopTimer() { if (runTimer) { clearInterval(runTimer); runTimer = null; } }
+  function startRun(opts) {
+    stopTimer();
+    try { if (typeof stopSpeak === "function") stopSpeak(); } catch (e) {}
+    run = {
+      items: opts.items, mode: opts.mode || "practice", pid: opts.pid || "", title: opts.title || "",
+      drill: opts.drill || "", i: opts.i || 0, answers: {}, startAt: Date.now(),
+      endsAt: opts.minutes ? Date.now() + opts.minutes * 60000 : 0, finished: false, min: !!opts.min
+    };
+    run.items.forEach((it, idx) => { if (opts.label) it.label = idx + 1; else it.label = it.no; });
+    if (run.mode === "exam") {
+      runTimer = setInterval(() => {
+        if (!run || run.finished) return;
+        const left = Math.max(0, run.endsAt - Date.now());
+        const el = document.getElementById("gk-timer");
+        if (el) el.textContent = "⏱ " + fmtTime(left);
+        if (left <= 0) { stopTimer(); gkSubmit(true); }
+      }, 500);
+    }
+    renderRun();
+  }
+  function renderRun() {
+    const r = run;
+    if (!r) return;
+    const it = r.items[r.i];
+    const total = r.items.length;
+    const answeredN = Object.keys(r.answers).length;
+    const left = r.mode === "exam" ? Math.max(0, r.endsAt - Date.now()) : 0;
+    let head = '<div class="gk-runhead pixel-panel">'
+      + '<div class="gk-runhead-l"><div class="gk-run-title">' + esc(r.title) + '</div>'
+      + '<div class="gk-run-sub">' + (r.mode === "exam" ? "全真模考 · 交卷后统一评分" : "练习模式 · 选完立刻看解析") + ' · 第 ' + (r.i + 1) + ' / ' + total + ' 题 · 已答 ' + answeredN + '</div></div>';
+    if (r.mode === "exam") head += '<div class="gk-timer" id="gk-timer">⏱ ' + fmtTime(left) + '</div>';
+    head += '<button class="pixel-btn small ' + (r.mode === "exam" ? "red" : "ghost") + '" onclick="gkSubmit()">' + (r.mode === "exam" ? "交卷" : "结束练习") + '</button></div>';
+    const map = r.items.map((x, idx) => '<button class="gk-qn' + (idx === r.i ? " cur" : "") + (r.answers[x.qid] != null ? " done" : "") + '" onclick="gkJump(' + idx + ')">' + x.label + '</button>').join("");
+    h(head + '<div class="gk-qnav">' + map + '</div><div id="gk-qbody" class="gk-qbody">' + renderItem(it) + '</div>');
+  }
+  function renderItem(it) {
+    const r = run;
+    const val = r.answers[it.qid];
+    const practice = r.mode === "practice";
+    const answered = practice && val != null;
+    let html = '<div class="pixel-panel gk-qcard">';
+    html += '<div class="gk-qmeta"><span class="badge gold">' + esc(it.secName || "") + '</span>' +
+      (it.no ? '<span class="badge">第 ' + it.no + ' 题</span>' : '') +
+      (it.kind === "fill" ? '<span class="badge blue">语法填空</span>' : '') + '</div>';
+    if (it.passage) html += '<div class="gk-passage">' + esc(it.passage) + '</div>';
+    if (it.sec === "listen") {
+      html += '<div class="gk-audio">';
+      if (it.audio) html += '<audio class="gk-audio-el" controls preload="none" src="' + esc(it.audio) + '"></audio>';
+      if (it.t) html += '<button class="pixel-btn small blue" onclick="gkPlay(0.95)">▶ 播放录音（AI朗读）</button><button class="pixel-btn small ghost" onclick="gkPlay(0.68)">慢速重听</button>';
+      if (!it.audio && !it.t) html += '<span class="gk-note">本题暂无原声/原文，可先根据选项作答</span>';
+      html += '</div>';
+    }
+    const stem = it.kind === "fill" ? (it.stem || ("（" + it.no + "）")) : (it.stem || ("（" + it.no + "）に入る最もよいものはどれか。"));
+    html += '<div class="gk-stem">' + esc(stem) + '</div>';
+    if (it.kind === "fill") {
+      html += '<div class="gk-fill-row"><input class="gk-fill-input" id="gk-fill-input" type="text" autocomplete="off" spellcheck="false" value="' + (val != null ? esc(val) : '') + '" placeholder="填写正确形式（假名/汉字）"' + (answered ? ' disabled' : '') + '>';
+      if (!answered) html += '<button class="pixel-btn primary" onclick="gkFillSubmit()">确认</button>';
+      html += '</div>';
+    } else {
+      html += '<div class="gk-opts">' + (it.opts || []).map((o, idx) => {
+        let cls = "gk-opt";
+        if (practice && answered) { if (idx === it.ans) cls += " correct"; else if (idx === val) cls += " wrong"; }
+        else if (val === idx) cls += " sel";
+        return '<button class="' + cls + '" onclick="gkPick(' + idx + ')"' + (answered ? ' disabled' : '') + '><span class="gk-letter">' + "ABCD"[idx] + '</span><span>' + esc(o) + '</span></button>';
+      }).join("") + '</div>';
+    }
+    if (answered) {
+      const ok = checkAns(it, val);
+      html += '<div class="gk-fb ' + (ok ? "ok" : "bad") + '">' + (ok ? "✅ 回答正确！" : "❌ 答错了，正确答案：" + esc(correctText(it))) + '</div>';
+      if (it.kind === "fill" && it.note) html += '<div class="gk-note">' + esc(it.note) + '</div>';
+      if (it.t && it.sec === "listen") html += '<details class="gk-trans"><summary>查看听力原文</summary><div class="gk-trans-body">' + esc(it.t) + '</div></details>';
+    }
+    html += '<div class="gk-navrow">';
+    if (r.i > 0) html += '<button class="pixel-btn ghost" onclick="gkPrev()">← 上一题</button>';
+    if (r.i < r.items.length - 1) html += '<button class="pixel-btn primary" onclick="gkNext()">下一题 →</button>';
+    else html += '<button class="pixel-btn ' + (r.mode === "exam" ? "red" : "primary") + '" onclick="gkSubmit()">' + (r.mode === "exam" ? "交卷查看成绩" : "完成练习") + '</button>';
+    html += '</div></div>';
+    return html;
+  }
+  function gkPlay(rate) {
+    const it = run && run.items[run.i];
+    if (!it || !it.t) { toastOk("本题没有原文，可先播放原声音频"); return; }
+    try { speakDialogue(it.t, rate || 0.95); } catch (e) { toastOk("播放失败，请确认系统有日语语音包"); }
+  }
+  function gkPick(idx) {
+    if (!run) return;
+    const it = run.items[run.i];
+    if (run.mode === "practice" && run.answers[it.qid] != null) return;
+    run.answers[it.qid] = idx;
+    if (run.mode === "practice") {
+      const ok = checkAns(it, idx);
+      try { beep(ok ? "ok" : "bad"); } catch (e) {}
+      if (!ok) addWrong(it);
+    }
+    renderRun();
+  }
+  function gkFillSubmit() {
+    if (!run) return;
+    const it = run.items[run.i];
+    const inp = document.getElementById("gk-fill-input");
+    if (!inp) return;
+    const v = inp.value.trim();
+    if (!v) { toastOk("请先填写答案"); return; }
+    run.answers[it.qid] = v;
+    if (run.mode === "practice") {
+      const ok = checkAns(it, v);
+      try { beep(ok ? "ok" : "bad"); } catch (e) {}
+      if (!ok) addWrong(it);
+    }
+    renderRun();
+  }
+  function gkJump(i) { if (!run) return; if (i >= 0 && i < run.items.length) { run.i = i; renderRun(); } }
+  function gkPrev() { if (run && run.i > 0) { run.i--; renderRun(); } }
+  function gkNext() { if (run && run.i < run.items.length - 1) { run.i++; renderRun(); } }
+  function addWrong(it) {
+    let w = st.wrongs.find(x => x.qid === it.qid);
+    if (!w) { st.wrongs.unshift({ qid: it.qid, pid: it.pid, sec: it.sec, no: it.no, stem: it.stem, opts: it.opts, ans: it.ans, kind: it.kind, date: today() }); }
+    else w.date = today();
+    st.wrongs = st.wrongs.slice(0, 300);
+    save();
+  }
+
+  /* ---------- 交卷 / 结算 ---------- */
+  function gkSubmit(auto) {
+    if (!run || run.finished) return;
+    const r = run;
+    if (r.mode === "exam" && !auto) {
+      const un = r.items.length - Object.keys(r.answers).length;
+      if (!confirm("确定交卷吗？" + (un > 0 ? "还有 " + un + " 题未作答。" : "所有题都已作答。"))) return;
+    }
+    stopTimer();
+    try { if (typeof stopSpeak === "function") stopSpeak(); } catch (e) {}
+    r.finished = true;
+    const secMap = {};
+    let total = 0, objFull = 0, correct = 0, totalQ = 0;
+    const wrongList = [];
+    r.items.forEach(it => {
+      const val = r.answers[it.qid];
+      const ok = val != null && checkAns(it, val);
+      const sk = it.sec;
+      if (!secMap[sk]) secMap[sk] = { key: sk, name: it.secName, correct: 0, total: 0, score: 0, full: 0 };
+      secMap[sk].total++; secMap[sk].full += it.each || 0;
+      objFull += it.each || 0; totalQ++;
+      if (ok) { secMap[sk].correct++; secMap[sk].score += it.each || 0; correct++; total += it.each || 0; }
+      else {
+        wrongList.push({ it: it, val: val, ok: false });
+        if (val != null && r.mode === "exam") addWrong(it);
+      }
+    });
+    total = Math.round(total * 10) / 10; objFull = Math.round(objFull * 10) / 10;
+    const secArr = Object.values(secMap).map(s => ({ key: s.key, name: s.name, correct: s.correct, total: s.total, score: Math.round(s.score * 10) / 10, full: Math.round(s.full * 10) / 10 }));
+
+    if (r.mode === "exam" && r.pid) {
+      const p = paperById(r.pid);
+      const rec = st.results[r.pid] || { attempts: 0, best: 0 };
+      rec.attempts++;
+      rec.last = total; rec.lastFull = objFull; rec.lastAt = today();
+      rec.lastSections = secArr;
+      if (total > (rec.best || 0)) { rec.best = total; rec.bestFull = objFull; rec.bestAt = today(); rec.bestSections = secArr; }
+      st.results[r.pid] = rec;
+      st.history.unshift({ d: today(), pid: r.pid, title: p ? p.title : r.title, score: total, full: objFull });
+      st.history = st.history.slice(0, 40);
+      save();
+      // result page
+      let html = '<div class="sec-title">📊 模考成绩 · ' + esc(p ? p.title : r.title) + '</div>';
+      html += '<div class="pixel-panel gk-result">';
+      html += '<div class="gk-bigscore">' + total + '<span> / ' + objFull + '</span></div>';
+      html += '<p class="gk-result-sub">客观题得分（全卷 150 分中，写作 ' + (p ? flatPaper(p).writingFull : 0) + ' 分需单独练习/自评） · 正确率 ' + Math.round(correct / Math.max(1, totalQ) * 100) + '%</p>';
+      html += '<div class="gk-secgrid">' + secArr.map(s => '<div class="gk-secbox"><b>' + esc(s.name) + '</b><span>' + s.score + ' / ' + s.full + ' 分</span><small>答对 ' + s.correct + ' / ' + s.total + '</small></div>').join("") + '</div>';
+      html += '<div class="gk-navrow"><button class="pixel-btn primary" onclick="location.hash=\'#/gk/papers\'">返回套卷列表</button>';
+      html += '<button class="pixel-btn ghost" onclick="gkStartPaper(\'' + r.pid + '\')">再考一次</button>';
+      html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/writing/' + r.pid + '\'">去写作文</button></div>';
+      html += '</div>';
+      html += renderReview(wrongList, r);
+      h(html);
+      window.scrollTo(0, 0);
+      return;
+    }
+    // practice / drill finish
+    const cat = r.drill || "practice";
+    if (r.drill) {
+      const d = st.drills[cat] || { n: 0, ok: 0 };
+      d.n += totalQ; d.ok += correct; st.drills[cat] = d; save();
+    }
+    const answeredN = r.items.filter(x => r.answers[x.qid] != null).length;
+    const shownN = Math.max(1, answeredN);
+    let html = '<div class="sec-title">' + (r.mode === "practice" ? "✅ 练习完成" : "✅ 完成") + ' · ' + esc(r.title) + '</div>';
+    html += '<div class="pixel-panel gk-result"><div class="gk-bigscore">' + correct + '<span> / ' + shownN + '（已答）</span></div>';
+    html += '<p class="gk-result-sub">本组共 ' + totalQ + ' 题 · 已答 ' + answeredN + ' 题 · 答对 ' + correct + ' 题 · 正确率 ' + Math.round(correct / shownN * 100) + '%</p>';
+    html += '<div class="gk-navrow"><button class="pixel-btn primary" onclick="location.hash=\'#/gk\'">返回高考首页</button>';
+    if (r.pid && r.pid !== "drill") html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/paper/' + r.pid + '\'">返回套卷</button>';
+    html += '</div></div>';
+    html += renderReview(wrongList, r);
+    h(html);
+    window.scrollTo(0, 0);
+  }
+
+  function renderReview(wrongList, r) {
+    if (!wrongList.length) return '<div class="pixel-panel mt"><p class="center" style="color:var(--green)">🎉 全对！本场没有错题</p></div>';
+    let html = '<div class="sec-title">📝 错题回顾（' + wrongList.length + ' 题）</div><div class="gk-review">';
+    wrongList.forEach((w, idx) => {
+      const it = w.it;
+      const my = w.val == null ? "未作答" : (it.kind === "fill" ? w.val : "ABCD"[w.val] + ". " + (it.opts[w.val] || ""));
+      html += '<div class="pixel-panel gk-revitem">';
+      html += '<div class="gk-qmeta"><span class="badge gold">' + esc(it.secName || "") + '</span><span class="badge">第 ' + (it.no || (idx + 1)) + ' 题</span>' + (it.paperTitle ? '<span class="badge">' + esc(it.paperTitle) + '</span>' : '') + '</div>';
+      html += '<div class="gk-rev-q">' + esc(it.stem || ("（" + it.no + "）")) + '</div>';
+      if (it.opts && it.opts.length) html += '<div class="gk-rev-opts">' + it.opts.map((o, i) => '<span class="' + (i === it.ans ? "ans" : (w.val === i ? "mine" : "")) + '">' + "ABCD"[i] + ". " + esc(o) + '</span>').join("") + '</div>';
+      html += '<div class="gk-rev-line">你的答案：<b class="bad">' + esc(my) + '</b>　正确答案：<b class="ok">' + esc(correctText(it)) + '</b></div>';
+      if (it.note) html += '<div class="gk-note">' + esc(it.note) + '</div>';
+      if (it.t) html += '<details class="gk-trans"><summary>查看听力原文</summary><div class="gk-trans-body">' + esc(it.t) + '</div></details>';
+      if (it.passage) html += '<details class="gk-trans"><summary>查看阅读材料</summary><div class="gk-trans-body">' + esc(it.passage) + '</div></details>';
+      html += '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+
+  /* ---------- 首页 ---------- */
+  const NAVS = {
+    home: '<a href="#/gk">高考首页</a>',
+    papers: '<a href="#/gk/papers">真题套卷</a>',
+    drill: '<a href="#/gk/drill">专项训练</a>',
+    writing: '<a href="#/gk/writing">写作</a>',
+    wrong: '<a href="#/gk/wrong">错题本</a>',
+    progress: '<a href="#/gk/progress">进度</a>'
+  };
+
+  function gkHome() {
+    const all = papers();
+    const reals = (window.GK_PAPERS || []);
+    const totalQ = all.reduce((a, p) => a + flatPaper(p).items.length, 0);
+    const donePapers = Object.keys(st.results).length;
+    const att = Object.values(st.results).reduce((a, r) => a + (r.attempts || 0), 0);
+    const dl = daysTo(st.examDate || "2027-06-07");
+    const rec = reals.find(p => !st.results[p.id]) || reals[0] || all[0];
+    let html = '';
+    html += '<div class="gk-hero pixel-panel">';
+    html += '<div class="gk-hero-badge">GAOKAO JAPANESE · 高考日语</div>';
+    html += '<h1 class="gk-hero-title">高考日语 <span>冲刺站</span></h1>';
+    html += '<p class="gk-hero-sub">历年真题套卷 · 听力训练 · 语言运用 · 阅读理解 · 写作 —— 按高考 150 分制全部重排</p>';
+    html += '<div class="gk-hero-stats">';
+    html += '<div class="gk-hstat"><b>' + dl + '</b><span>距离高考（' + esc(st.examDate || "2027-06-07") + '）</span></div>';
+    html += '<div class="gk-hstat"><b>' + reals.length + '</b><span>套历年真题</span></div>';
+    html += '<div class="gk-hstat"><b>' + ((window.GK_SIM_PAPERS || []).length) + '</b><span>套原创模拟</span></div>';
+    html += '<div class="gk-hstat"><b>' + totalQ + '</b><span>道可刷题目</span></div>';
+    html += '</div></div>';
+
+    html += '<div class="gk-grid gk-grid-2">';
+    html += '<div class="pixel-panel gk-feature" onclick="location.hash=\'#/gk/papers\'"><div class="gk-ft-ico">📚</div><h3>历年真题套卷</h3><p>2015–2026 年高考日语全国卷（含 2026 回忆整理版 + 2024/2025 新题型），整卷模考或分节刷题</p><span class="gk-ft-go">进入套卷 →</span></div>';
+    html += '<div class="pixel-panel gk-feature" onclick="location.hash=\'#/gk/drill\'"><div class="gk-ft-ico">🎯</div><h3>分项专项训练</h3><p>听力专项（含音频/原文）· 语言运用（完形/语法填空）· 阅读 · 写作，哪里弱练哪里</p><span class="gk-ft-go">开始专项 →</span></div>';
+    html += '<div class="pixel-panel gk-feature" onclick="location.hash=\'#/gk/progress\'"><div class="gk-ft-ico">📊</div><h3>学习进度</h3><p>已做 ' + donePapers + ' 套卷 · ' + att + ' 次模考记录 · ' + st.wrongs.length + ' 道错题待复习</p><span class="gk-ft-go">查看进度 →</span></div>';
+    html += '<div class="pixel-panel gk-feature" onclick="location.hash=\'#/gk/writing\'"><div class="gk-ft-ico">✍️</div><h3>写作专项</h3><p>历年真题作文题 + 参考范文，小作文 10 分 + 大作文 30 分，在线写作并保存草稿</p><span class="gk-ft-go">去写作文 →</span></div>';
+    html += '</div>';
+
+    if (rec) {
+      const f = flatPaper(rec);
+      html += '<div class="pixel-panel gk-next">';
+      html += '<div class="sec-title" style="margin-top:0">🚀 今日推荐</div>';
+      html += '<p style="font-size:16px">还没做完 <b style="color:var(--gold)">' + esc(rec.title) + '</b>（' + f.items.length + ' 题 · 客观题 ' + f.objFull + ' 分）</p>';
+      html += '<p class="gk-note">' + esc(rec.source || "") + '</p>';
+      html += '<div class="gk-navrow"><button class="pixel-btn primary" onclick="gkStartExam(\'' + rec.id + '\')">▶ 开始整卷模考（120分钟）</button>';
+      html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/paper/' + rec.id + '\'">分节练习</button></div></div>';
+    }
+
+    html += '<div class="pixel-panel gk-struct"><div class="sec-title" style="margin-top:0">📋 高考日语题型结构（满分150 · 120分钟）</div>';
+    html += '<div class="gk-struct-grid">';
+    html += '<div><b>第一部分 听力</b><span>20题 · 30分（每题1.5）</span></div>';
+    html += '<div><b>第二部分 阅读</b><span>20题 · 50分（每题2.5）</span></div>';
+    html += '<div><b>第三部分 语言运用</b><span>完形10题 + 语法填空10题 · 30分</span></div>';
+    html += '<div><b>第四部分 写作</b><span>小作文 10分 + 大作文 30分 · 40分</span></div>';
+    html += '</div><p class="gk-note">2015–2023 年为旧题型（听力30 + 知识运用40 + 阅读50 + 写作30），2024 年起改为新题型（上述结构）。</p></div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 真题列表 ---------- */
+  function gkPapers() {
+    const all = papers();
+    const reals = (window.GK_PAPERS || []).slice();
+    const sims = (window.GK_SIM_PAPERS || []);
+    let html = '<div class="sec-title">📚 高考日语真题套卷 · 历年</div>';
+    html += '<p class="gk-tip">2015–2026 共 ' + reals.length + ' 套真题 + ' + sims.length + ' 套原创模拟。点击「整卷模考」按 120 分钟计时作答；「分节练习」则即时判分看解析。</p>';
+    const renderCard = (p, isSim) => {
+      const f = flatPaper(p);
+      const rec = st.results[p.id];
+      const fmtTag = isSim ? "原创模拟" : (p.format === "new" ? "新题型" : "旧题型");
+      let html = '<div class="pixel-panel gk-paper' + (isSim ? " sim" : "") + '">';
+      html += '<div class="gk-paper-top"><div class="gk-paper-year">' + (isSim ? "模拟" : p.year) + '</div><div class="gk-paper-info"><h3>' + esc(p.title) + '</h3><div class="gk-tags"><span class="badge gold">' + fmtTag + '</span><span class="badge">' + f.items.length + ' 题</span><span class="badge">客观题 ' + f.objFull + ' 分</span>' + (f.writing ? '<span class="badge blue">写作 ' + f.writingFull + ' 分</span>' : '') + '</div></div>';
+      if (rec && rec.best != null) html += '<div class="gk-best">最高 <b>' + rec.best + '</b> / ' + (rec.bestFull || f.objFull) + '</div>';
+      html += '</div>';
+      html += '<p class="gk-paper-src">' + esc(p.note || p.source || "") + '</p>';
+      html += '<div class="gk-paper-actions">';
+      if (f.items.length) html += '<button class="pixel-btn primary" onclick="gkStartExam(\'' + p.id + '\')">▶ 整卷模考（120分钟）</button>';
+      html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/paper/' + p.id + '\'">分节练习</button>';
+      if (f.writing) html += '<button class="pixel-btn ghost" onclick="location.hash=\'#/gk/writing/' + p.id + '\'">✍️ 写作</button>';
+      html += '</div></div>';
+      return html;
+    };
+    if (sims.length) {
+      html += '<div class="sec-title" style="margin-top:20px">🧪 原创全真模拟</div><div class="gk-paper-grid">' + sims.map(p => renderCard(p, true)).join("") + '</div>';
+    }
+    html += '<div class="sec-title" style="margin-top:20px">🏛 历年真题（2015–2026）</div><div class="gk-paper-grid">';
+    html += reals.slice().sort((a, b) => b.year - a.year).map(p => renderCard(p, false)).join("");
+    html += '</div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 套卷详情 ---------- */
+  function gkPaperDetail(id) {
+    const p = paperById(id);
+    if (!p) { gkPapers(); return; }
+    const f = flatPaper(p);
+    const rec = st.results[p.id];
+    let html = '<div class="gk-back"><a href="#/gk/papers">← 返回套卷列表</a></div>';
+    html += '<div class="sec-title">' + esc(p.title) + '</div>';
+    html += '<div class="pixel-panel"><p>' + esc(p.note || "") + '</p><p class="gk-note">' + esc(p.source || "") + '</p>';
+    if (rec) html += '<p class="gk-note">已模考 ' + rec.attempts + ' 次 · 最高 ' + rec.best + '/' + (rec.bestFull || f.objFull) + ' · 最近 ' + rec.last + '/' + rec.lastFull + '</p>';
+    html += '<div class="gk-navrow">' + (f.items.length ? '<button class="pixel-btn primary" onclick="gkStartExam(\'' + p.id + '\')">▶ 整卷模考（120分钟）</button>' : '') + '</div></div>';
+    html += '<div class="gk-seclist">';
+    f.sections.forEach(s => {
+      html += '<div class="pixel-panel gk-seccard"><div><h3>' + esc(s.name) + '</h3><p class="gk-note">' + s.items.length + ' 题 · 共 ' + s.full + ' 分</p></div>';
+      html += '<button class="pixel-btn blue small" onclick="gkStartSection(\'' + p.id + '\',\'' + s.key + '\')">练习本节</button></div>';
+    });
+    if (f.writing) {
+      html += '<div class="pixel-panel gk-seccard"><div><h3>写作</h3><p class="gk-note">满分 ' + f.writingFull + ' 分 · 小作文 + 大作文' + (f.writing.sampleText ? ' · 含范文' : '') + '</p></div>';
+      html += '<button class="pixel-btn blue small" onclick="location.hash=\'#/gk/writing/' + p.id + '\'">去写作</button></div>';
+    }
+    html += '</div>';
+    // paper history
+    const hist = st.history.filter(x => x.pid === id);
+    if (hist.length) {
+      html += '<div class="pixel-panel mt"><div class="sec-title" style="margin-top:0">本卷模考记录</div><ul class="gk-hist">' + hist.map(x => '<li>' + esc(x.d) + ' · <b>' + x.score + '</b> / ' + x.full + '</li>').join("") + '</ul></div>';
+    }
+    h(html);
+    window.scrollTo(0, 0);
+  }
+  function gkStartExam(pid) {
+    const p = paperById(pid); if (!p) return;
+    const f = flatPaper(p);
+    if (!f.items.length) { toastOk("这套卷暂无可用题目"); return; }
+    startRun({ items: f.items, mode: "exam", pid: pid, title: p.title + " · 全真模考", minutes: 120 });
+  }
+  function gkStartSection(pid, secKey) {
+    const p = paperById(pid); if (!p) return;
+    const f = flatPaper(p);
+    const s = f.sections.find(x => x.key === secKey);
+    if (!s || !s.items.length) { toastOk("本节暂无题目"); return; }
+    startRun({ items: s.items.slice(), mode: "practice", pid: pid, title: p.title + " · " + s.name, drill: "" });
+  }
+
+  /* ---------- 专项训练 ---------- */
+  function gkDrillHub() {
+    const d = st.drills || {};
+    let html = '<div class="sec-title">🎯 专项训练</div><p class="gk-tip">按题型抽题，做完立即看答案与原文解析。所有题目来自历年真题 + 原创模拟。</p><div class="gk-grid gk-grid-2">';
+    const card = (cat, ico, title, desc) => '<div class="pixel-panel gk-feature" onclick="gkStartDrill(\'' + cat + '\')"><div class="gk-ft-ico">' + ico + '</div><h3>' + title + '</h3><p>' + desc + '</p><span class="gk-ft-go">开始训练 →</span></div>';
+    html += card("listen", "🎧", "听力专项", "随机抽 10 题听力真题（含真题原声/AI 朗读）");
+    html += card("lang", "📝", "语言运用专项", "完形填空 + 知识运用 随机 10 题，练语法与词汇");
+    html += card("reading", "📚", "阅读理解专项", "随机抽 1 篇真题阅读 + 5 题，练长文理解");
+    html += card("fill", "✍️", "语法填空专项", "随机 10 题语法填空（写出正确形式）");
+    html += '</div>';
+    html += '<div class="pixel-panel gk-feature" style="margin-top:14px" onclick="location.hash=\'#/gk/writing\'"><h3>📝 写作专项</h3><p>历年真题作文题目 + 参考范文，在线写并保存草稿</p></div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+  function gkStartDrill(cat) {
+    const allItems = [];
+    papers().forEach(p => flatPaper(p).items.forEach(it => allItems.push(it)));
+    let items = [], title = "";
+    if (cat === "listen") {
+      items = shuffleArr(allItems.filter(x => x.sec === "listen")).slice(0, 10);
+      title = "听力专项 · 随机10题";
+    } else if (cat === "lang") {
+      items = shuffleArr(allItems.filter(x => x.sec === "lang" && x.kind === "choice")).slice(0, 10);
+      title = "语言运用专项 · 随机10题";
+    } else if (cat === "fill") {
+      items = shuffleArr(allItems.filter(x => x.kind === "fill")).slice(0, 10);
+      title = "语法填空专项 · 随机10题";
+    } else if (cat === "reading") {
+      const rd = allItems.filter(x => x.sec === "reading");
+      if (rd.length) {
+        const pick = rd[Math.floor(Math.random() * rd.length)];
+        items = rd.filter(x => x.pid === pick.pid && x.grp === pick.grp).slice(0, 5);
+      }
+      title = "阅读理解专项 · 随机1篇";
+    }
+    if (!items.length) { toastOk("暂无可抽题目"); return; }
+    startRun({ items: items, mode: "practice", pid: "drill", title: title, drill: cat });
+  }
+  function shuffleArr(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+
+  /* ---------- 错题本 ---------- */
+  function gkWrong() {
+    const ws = st.wrongs || [];
+    let html = '<div class="sec-title">📕 高考错题本（' + ws.length + '）</div>';
+    if (!ws.length) { html += '<div class="pixel-panel"><p class="center">还没有错题～去套卷或专项里练练手吧！</p></div>'; h(html); return; }
+    html += '<div class="pixel-panel gk-wrong-bar"><p class="gk-note">错题复习（艾宾浩斯循环）：重做答对会自动从错题本移除。</p><div class="gk-navrow"><button class="pixel-btn primary" onclick="gkRedoWrongs()">🔁 全部重做</button><button class="pixel-btn ghost small" onclick="gkClearWrongs()">清空</button></div></div>';
+    html += '<div class="gk-review">';
+    ws.forEach(w => {
+      const idx = indexAll()[w.qid];
+      if (!idx) return;
+      html += '<div class="pixel-panel gk-revitem"><div class="gk-qmeta"><span class="badge gold">' + esc(idx.secName) + '</span><span class="badge">第 ' + idx.no + ' 题</span><span class="badge">' + esc(idx.paperTitle || "") + '</span></div>';
+      html += '<div class="gk-rev-q">' + esc(idx.stem || ("（" + idx.no + "）")) + '</div>';
+      if (idx.opts && idx.opts.length) html += '<div class="gk-rev-opts">' + idx.opts.map((o, i) => '<span class="' + (i === idx.ans ? "ans" : "") + '">' + "ABCD"[i] + ". " + esc(o) + '</span>').join("") + '</div>';
+      html += '<div class="gk-rev-line">正确答案：<b class="ok">' + esc(correctText(idx)) + '</b></div>';
+      if (idx.t) html += '<details class="gk-trans"><summary>查看听力原文</summary><div class="gk-trans-body">' + esc(idx.t) + '</div></details>';
+      if (idx.passage) html += '<details class="gk-trans"><summary>查看阅读材料</summary><div class="gk-trans-body">' + esc(idx.passage) + '</div></details>';
+      html += '</div>';
+    });
+    html += '</div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+  function gkRedoWrongs() {
+    const idx = indexAll();
+    const items = (st.wrongs || []).map(w => idx[w.qid]).filter(Boolean);
+    if (!items.length) { toastOk("暂无错题"); return; }
+    startRun({ items: items, mode: "practice", pid: "drill", title: "错题重做 · " + items.length + "题", drill: "wrong" });
+  }
+  function gkClearWrongs() {
+    if (!confirm("确定清空全部高考错题吗？")) return;
+    st.wrongs = []; save(); gkWrong();
+  }
+
+  /* ---------- 写作 ---------- */
+  function gkWriting() {
+    const all = papers().filter(p => p.sections.find(s => s.key === "writing"));
+    let html = '<div class="sec-title">✍️ 写作专项 · 历年作文与范文</div><p class="gk-tip">按高考要求：小作文（应用文，80～120字，10分）+ 大作文（命题作文，280～320字，30分）。写作后对照范文与写作要点自评。</p><div class="gk-paper-grid">';
+    all.slice().sort((a, b) => b.year - a.year).forEach(p => {
+      const w = p.sections.find(s => s.key === "writing");
+      const done = st.writing[p.id] && st.writing[p.id].text ? "已保存草稿" : "未写";
+      html += '<div class="pixel-panel gk-paper"><div class="gk-paper-top"><div class="gk-paper-year">' + (p.id === "sim2027" ? "模" : p.year) + '</div><div class="gk-paper-info"><h3>' + esc(p.title) + '</h3><div class="gk-tags"><span class="badge gold">写作 ' + w.score + ' 分</span><span class="badge">' + done + '</span>' + (w.sampleText ? '<span class="badge green">含范文</span>' : '') + '</div></div></div>';
+      html += '<div class="gk-paper-actions"><button class="pixel-btn primary small" onclick="location.hash=\'#/gk/writing/' + p.id + '\'">✏️ 去写这篇</button></div></div>';
+    });
+    html += '</div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+  function gkWritingDetail(id) {
+    const p = paperById(id);
+    if (!p) { gkWriting(); return; }
+    const w = p.sections.find(s => s.key === "writing");
+    if (!w) { gkWriting(); return; }
+    const draft = st.writing[p.id] || {};
+    let html = '<div class="gk-back"><a href="#/gk/writing">← 返回写作列表</a></div>';
+    html += '<div class="sec-title">✍️ ' + esc(p.title) + ' · 写作</div>';
+    html += '<div class="pixel-panel"><div class="gk-writing-prompt">' + esc(w.promptText || "") + '</div></div>';
+    html += '<div class="pixel-panel mt"><div class="gk-write-head"><b>我的作文</b><span id="gk-charcount" class="gk-note">' + (draft.text ? String(draft.text.length) + " 字" : "0 字") + '</span></div>';
+    html += '<textarea id="gk-write" class="gk-writearea" oninput="gkCountChars()" placeholder="在这里用日语写出你的作文（です・ます体）...">' + esc(draft.text || "") + '</textarea>';
+    html += '<div class="gk-navrow"><button class="pixel-btn primary" onclick="gkSaveWriting(\'' + p.id + '\')">💾 保存草稿</button>';
+    if (w.sampleText) html += '<button class="pixel-btn blue" onclick="gkToggleSample()">📖 查看参考范文</button>';
+    html += '<button class="pixel-btn ghost" onclick="gkFinishWriting(\'' + p.id + '\')">✅ 完成打卡</button></div></div>';
+    if (w.sampleText) html += '<div class="pixel-panel mt hidden" id="gk-sample"><div class="sec-title" style="margin-top:0">参考范文</div><div class="gk-sample-body">' + esc(w.sampleText) + '</div></div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+  function gkCountChars() {
+    const el = document.getElementById("gk-write"), c = document.getElementById("gk-charcount");
+    if (el && c) c.textContent = el.value.length + " 字";
+  }
+  function gkSaveWriting(pid) {
+    const el = document.getElementById("gk-write"); if (!el) return;
+    st.writing[pid] = { text: el.value, savedAt: today() };
+    save(); toastOk("✅ 草稿已保存（本机）");
+  }
+  function gkToggleSample() { const el = document.getElementById("gk-sample"); if (el) el.classList.toggle("hidden"); }
+  function gkFinishWriting(pid) {
+    const el = document.getElementById("gk-write");
+    if (el) {
+      if (el.value.trim().length < 20) { toastOk("先写一点内容再打卡吧～"); return; }
+      st.writing[pid] = { text: el.value, savedAt: today(), done: true };
+      st.writingCount = (st.writingCount || 0) + 1;
+      save(); toastOk("✅ 已完成写作打卡！");
+    }
+  }
+
+  /* ---------- 进度 ---------- */
+  function gkProgress() {
+    const all = papers();
+    const hist = st.history || [];
+    const recs = Object.entries(st.results || {});
+    let html = '<div class="sec-title">📊 高考学习进度</div>';
+    html += '<div class="gk-grid gk-grid-3">';
+    html += '<div class="pixel-panel gk-statbox"><b>' + recs.length + '</b><span>已模考套卷</span></div>';
+    html += '<div class="pixel-panel gk-statbox"><b>' + hist.length + '</b><span>累计模考次数</span></div>';
+    html += '<div class="pixel-panel gk-statbox"><b>' + (st.wrongs || []).length + '</b><span>错题待复习</span></div>';
+    html += '</div>';
+    // per paper best
+    html += '<div class="pixel-panel mt"><div class="sec-title" style="margin-top:0">套卷完成情况</div><div class="gk-prog-list">';
+    all.slice().sort((a, b) => b.year - a.year).forEach(p => {
+      const f = flatPaper(p);
+      const rec = st.results[p.id];
+      const pct = rec ? Math.min(100, Math.round(rec.best / Math.max(1, rec.bestFull || f.objFull) * 100)) : 0;
+      html += '<div class="gk-prog-row"><div class="gk-prog-name">' + esc(p.title) + '</div><div class="gk-prog-bar"><i style="width:' + pct + '%"></i></div><div class="gk-prog-val">' + (rec ? rec.best + "/" + (rec.bestFull || f.objFull) : "未做") + '</div></div>';
+    });
+    html += '</div></div>';
+    if (hist.length) {
+      html += '<div class="pixel-panel mt"><div class="sec-title" style="margin-top:0">最近成绩</div><div class="gk-chart">';
+      hist.slice(0, 12).reverse().forEach(x => {
+        const pct = Math.max(4, Math.min(100, Math.round(x.score / Math.max(1, x.full) * 100)));
+        html += '<div class="gk-bar" title="' + esc(x.title) + ' ' + x.score + '/' + x.full + '"><i style="height:' + pct + '%"></i><span>' + x.score + '</span></div>';
+      });
+      html += '</div></div>';
+    }
+    // drill stats
+    const dr = st.drills || {};
+    const keys = Object.keys(dr);
+    if (keys.length) {
+      html += '<div class="pixel-panel mt"><div class="sec-title" style="margin-top:0">专项训练统计</div><div class="gk-secgrid">';
+      keys.forEach(k => { const d = dr[k]; html += '<div class="gk-secbox"><b>' + { listen: "听力", lang: "语言运用", reading: "阅读", fill: "语法填空", wrong: "错题重做" }[k] || k + '</b><span>' + d.ok + ' / ' + d.n + '</span><small>正确率 ' + Math.round(d.ok / Math.max(1, d.n) * 100) + '%</small></div>'; });
+      html += '</div></div>';
+    }
+    if (st.writingCount) html += '<div class="pixel-panel mt"><p>✍️ 已完成写作打卡 <b>' + st.writingCount + '</b> 次</p></div>';
+    h(html);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 路由 ---------- */
+  function route(hash) {
+    if (!hash.startsWith("#/gk")) return false;
+    stopTimer();
+    try { if (typeof stopSpeak === "function") stopSpeak(); } catch (e) {}
+    run = null;
+    const parts = hash.replace(/^#\/gk\/?/, "").split("/").filter(Boolean);
+    const p0 = parts[0] || "";
+    setNav("gk");
+    if (!p0) { gkHome(); return true; }
+    if (p0 === "papers") { gkPapers(); return true; }
+    if (p0 === "paper") { gkPaperDetail(parts[1]); return true; }
+    if (p0 === "drill") { gkDrillHub(); return true; }
+    if (p0 === "wrong") { gkWrong(); return true; }
+    if (p0 === "progress") { gkProgress(); return true; }
+    if (p0 === "writing") { if (parts[1]) gkWritingDetail(parts[1]); else gkWriting(); return true; }
+    gkHome(); return true;
+  }
+  function setNav(mode) {
+    const n1 = document.getElementById("nav-gk"), n2 = document.getElementById("nav-jlpt");
+    if (n1 && n2) { n1.classList.toggle("hidden", mode !== "gk"); n2.classList.toggle("hidden", mode === "gk"); }
+  }
+
+  window.Gk = { route: route, state: st, papers: papers, _run: function(){ return run; }, _flat: flatPaper };
+  /* 全局回调（供 onclick 调用） */
+  window.gkJump = gkJump; window.gkPrev = gkPrev; window.gkNext = gkNext;
+  window.gkPick = gkPick; window.gkFillSubmit = gkFillSubmit; window.gkPlay = gkPlay;
+  window.gkSubmit = gkSubmit; window.gkStartExam = gkStartExam; window.gkStartSection = gkStartSection;
+  window.gkStartDrill = gkStartDrill; window.gkRedoWrongs = gkRedoWrongs; window.gkClearWrongs = gkClearWrongs;
+  window.gkCountChars = gkCountChars; window.gkSaveWriting = gkSaveWriting; window.gkToggleSample = gkToggleSample; window.gkFinishWriting = gkFinishWriting;
+})();
