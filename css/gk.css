@@ -146,3 +146,62 @@
 .gk-resume{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;border-color:var(--ice)}
 .gk-resume b{color:var(--ice);margin-right:8px}
 .gk-resume span{font-size:12.5px;color:var(--dim)}
+
+/* 阶段课程 */
+.gk-stage-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.gk-stage-card{cursor:pointer;transition:.15s;display:flex;flex-direction:column;gap:8px}
+.gk-stage-card:hover{transform:translateY(-2px);border-color:var(--gold2)}
+.gk-stage-head{display:flex;align-items:center;gap:10px}
+.gk-stage-ico{font-size:28px;width:46px;height:46px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(11,9,24,.45);border:1px solid var(--line);flex:none}
+.gk-stage-ico.big{font-size:36px;width:58px;height:58px}
+.gk-stage-name{font-size:17px;font-weight:bold;color:var(--cream)}
+.gk-stage-meta{display:flex;gap:5px;margin-top:4px;flex-wrap:wrap}
+.gk-stage-arrow{margin-left:auto;color:var(--dim);font-size:22px}
+.gk-stage-desc{font-size:12.5px;color:var(--dim);line-height:1.7;min-height:38px}
+.gk-stage-foot{font-size:11.5px;color:var(--dim);margin-top:4px}
+.gk-stage-card.s-s0{border-color:rgba(126,226,168,.5)}
+.gk-stage-card.s-s1{border-color:rgba(94,234,212,.5)}
+.gk-stage-card.s-s2{border-color:rgba(167,139,250,.5)}
+.gk-stage-card.s-s3{border-color:rgba(255,209,102,.55)}
+.gk-stage-hero{margin-bottom:14px}
+.gk-placement-mini{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;padding:12px 16px}
+.gk-placement-res{margin:12px 0;text-align:left}
+.gk-module-card{display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:14px 16px}
+.gk-mod-left{flex:1;min-width:220px}
+.gk-mod-left h3{font-size:15px;color:var(--cream);margin-bottom:4px}
+.gk-mod-btns{display:flex;gap:8px;flex-wrap:wrap}
+.gk-module-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:12px 16px}
+.gk-kana-panel{padding:14px}
+.gk-kana-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.gk-kana-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;padding:6px 2px;border-radius:8px;border:1px solid var(--line);background:rgba(11,9,24,.38);color:var(--ink);min-height:60px}
+.gk-kana-cell:hover{border-color:var(--gold2)}
+.gk-kana-cell.empty{background:transparent;border-color:transparent;pointer-events:none}
+.gk-kana-cell .kh{font-size:20px;line-height:1.1;color:var(--cream)}
+.gk-kana-cell .kk{font-size:14px;color:var(--ice);line-height:1.2}
+.gk-kana-cell .kr{font-size:10px;color:var(--dim)}
+.gk-word-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.gk-word-card{padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.gk-word-top{display:flex;justify-content:space-between;align-items:flex-start;gap:6px}
+.gk-word-kana{font-size:16px;color:var(--cream)}
+.gk-word-kanji{font-size:12px;color:var(--ice);margin-left:6px}
+.gk-word-m{font-size:12.5px;color:var(--dim)}
+.gk-say-btn{border:1px solid var(--line);background:rgba(11,9,24,.4);border-radius:8px;padding:3px 7px;cursor:pointer;font-size:13px}
+.gk-say-btn:hover{border-color:var(--gold2)}
+.gk-gram-card{margin-bottom:10px;padding:14px 16px}
+.gk-gram-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.gk-gram-no{width:22px;height:22px;border-radius:6px;background:var(--panel2);color:var(--gold);display:flex;align-items:center;justify-content:center;font-size:12px;flex:none}
+.gk-gram-head h3{font-size:15px;color:var(--cream)}
+.gk-gram-point{font-size:12px;color:var(--ice);margin-bottom:4px}
+.gk-gram-expl{font-size:12.5px;color:var(--dim);line-height:1.8;margin-bottom:8px}
+.gk-gram-ex{display:grid;gap:6px}
+.gk-gram-exrow{display:flex;gap:8px;align-items:flex-start;background:rgba(11,9,24,.32);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.gk-ex-jp{font-size:13.5px;color:var(--cream);line-height:1.6}
+.gk-ex-zh{font-size:11.5px;color:var(--dim);line-height:1.5}
+.gk-note-box{padding:12px 16px}
+@media (max-width:768px){
+  .gk-stage-grid{grid-template-columns:1fr}
+  .gk-word-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gk-kana-cell{min-height:52px}
+  .gk-kana-cell .kh{font-size:18px}
+  .gk-module-card{flex-direction:column;align-items:stretch}
+}
